@@ -56,9 +56,38 @@ int main(void) {
     int octet[4], prefix;
 
     printf("Enter network: ");
-    scanf("%d.%d.%d.%d/%d", &octet[0], &octet[1], &octet[2], &octet[3], &prefix);
+    if (scanf("%d.%d.%d.%d/%d", &octet[0], &octet[1], &octet[2], &octet[3], &prefix) != 5) {
+        printf("Invalid network format!\n");
+        return 1;
+    }
 
-    int new_prefix = prefix + 3;
+    if (octet[0] < 0 || octet[0] > 255 || octet[1] < 0 || octet[1] > 255 ||
+        octet[2] < 0 || octet[2] > 255 || octet[3] < 0 || octet[3] > 255 ||
+        prefix < 0 || prefix > 32) {
+        printf("Invalid network or prefix!\n");
+        return 1;
+    }
+
+    int required;
+    printf("Enter required number of subnets: ");
+    if (scanf("%d", &required) != 1 || required <= 0) {
+        printf("Required number of subnets must be greater than zero!\n");
+        return 1;
+    }
+
+    int borrowed_bits = 0;
+    int total_subnets = 1;
+    while (total_subnets < required && prefix + borrowed_bits < 30) {
+        total_subnets *= 2;
+        borrowed_bits++;
+    }
+
+    int new_prefix = prefix + borrowed_bits;
+    if (total_subnets < required || new_prefix > 30) {
+        printf("Required subnets cannot fit within the /30 prefix limit!\n");
+        return 1;
+    }
+
     int ip[32], old_mask[32], new_mask[32], network[32];
 
     ip_to_bits(octet, ip);
@@ -71,18 +100,21 @@ int main(void) {
 
     long long total = power_of_2(32 - new_prefix);
 
+    printf("\nBorrowed bits      : %d\n", borrowed_bits);
+    printf("New prefix         : /%d\n", new_prefix);
+    printf("Total possible subnets: %d\n", total_subnets);
     printf("\nOriginal network: ");
     print_ip(network);
     printf("/%d\nNew subnet mask : ", prefix);
     print_ip(new_mask);
     printf(" (/%d)\nHosts per subnet: %lld\n", new_prefix, total - 2);
 
-    for (int s = 0; s < 8; s++) {
+    for (int s = 0; s < required; s++) {
         int first[32], last[32], usable_first[32], usable_last[32];
-        int sub_bits[3];
+        int sub_bits[borrowed_bits > 0 ? borrowed_bits : 1];
         int temp = s;
 
-        for (int k = 2; k >= 0; k--) {
+        for (int k = borrowed_bits - 1; k >= 0; k--) {
             sub_bits[k] = temp % 2;
             temp = temp / 2;
         }

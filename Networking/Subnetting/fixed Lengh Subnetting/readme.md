@@ -1,36 +1,37 @@
-# **README – IPv4 Subnetting Using 3 Borrowed Bits in C**
+# **README – Dynamic IPv4 Fixed Length Subnetting in C**
 
 ## **1. Aim**
 
-To write a C program to divide an IPv4 network into **8 equal-sized subnets** by borrowing 3 bits from the host portion of the original network.
+To write a C program to divide an IPv4 network into a user-requested number of equal-sized subnets. The program borrows enough bits to provide at least that many subnets, rounding up to the next power of 2 when necessary.
 
 The program displays:
 
 - Original network address.
+- Number of borrowed bits and total possible subnets.
 - New subnet mask.
 - Number of usable hosts per subnet.
 - First IP and last IP of each subnet.
 - Usable IP address range of each subnet.
+- Only the requested number of subnets, even when the subnet-bit count allows more.
 
 ## **2. Concept Used – Subnetting**
 
 Subnetting is the process of dividing one large network into smaller networks called subnets.
 
-In this program:
-
-- 3 bits are borrowed from the host portion.
-- Borrowing 3 bits creates \\(2^3 = 8\\) subnets.
-- The new prefix is calculated by adding 3 to the original prefix.
+In this program, you enter the number of subnets you need. The program borrows the smallest number of bits that can provide at least that many subnets. Since borrowing `b` bits creates `2^b` possible subnets, the possible count is rounded up to a power of 2. The program displays only the number you requested.
 
 **Formula:**
 
-\\[ \text{New Prefix} = \text{Original Prefix} + 3 \\]
-
-\\[ \text{Number of Subnets} = 2^3 = 8 \\]
-
-\\[ \text{Hosts per Subnet} = 2^{(32-\text{New Prefix})}-2 \\]
+```text
+Borrowed bits = smallest b where 2^b >= required subnets
+New prefix = Original prefix + Borrowed bits
+Possible subnets = 2^Borrowed bits
+Hosts per subnet = 2^(32 - New prefix) - 2
+```
 
 We subtract 2 because the network address and broadcast address cannot normally be assigned to individual hosts.
+
+The new prefix must be `/30` or shorter so that at least two host bits remain for the network and broadcast addresses.
 
 ## **3. Important Variables**
 
@@ -38,18 +39,21 @@ We subtract 2 because the network address and broadcast address cannot normally 
 | ------------------ | ----------------------------------------------- |
 | `octet[4]`         | Stores the four parts of the IPv4 address       |
 | `prefix`           | Stores the original network prefix              |
-| `new_prefix`       | Stores the new prefix after borrowing 3 bits    |
+| `required`         | Number of subnets requested by the user          |
+| `borrowed_bits`    | Number of host bits needed for the requested subnets |
+| `total_subnets`    | Power-of-2 subnet capacity from the borrowed bits |
+| `new_prefix`       | Original prefix plus the borrowed bits           |
 | `ip[32]`           | Stores the IP address in binary                 |
 | `old_mask[32]`     | Stores the original subnet mask in binary       |
 | `new_mask[32]`     | Stores the new subnet mask in binary            |
 | `network[32]`      | Stores the original network address in binary   |
-| `sub_bits[3]`      | Stores the 3 borrowed subnet bits               |
+| `sub_bits[]`       | Dynamically stores the borrowed bits for a subnet |
 | `first[32]`        | Stores the subnet network address               |
 | `last[32]`         | Stores the subnet broadcast address             |
 | `usable_first[32]` | Stores the first usable IP                      |
 | `usable_last[32]`  | Stores the last usable IP                       |
 | `total`            | Stores the total number of addresses per subnet |
-| `s`                | Represents the subnet number from 0 to 7        |
+| `s`                | Represents each displayed subnet, from 0 to `required - 1` |
 
 ## **4. Main Logic with Code Explanation**
 
@@ -192,33 +196,66 @@ for (int i = 0; i < 32; i++) {
 
 The result is the original network address.
 
-### **Step 7: Calculate the new prefix and hosts per subnet**
+### **Step 7: Read the requested subnet count and validate the input**
 
 ```
-int new_prefix = prefix + 3;
+int required;
+printf("Enter required number of subnets: ");
+scanf("%d", &required);
+```
+
+The program checks that the IPv4 address has four octets in the range `0` to `255`, that its prefix is in the IPv4 CIDR range `0` to `32`, and that `required` is greater than zero. It also checks that the resulting prefix does not exceed `/30`.
+
+### **Step 8: Calculate borrowed bits and subnet capacity**
+
+```
+int borrowed_bits = 0;
+int total_subnets = 1;
+
+while (total_subnets < required && prefix + borrowed_bits < 30) {
+    total_subnets *= 2;
+    borrowed_bits++;
+}
+
+int new_prefix = prefix + borrowed_bits;
+```
+
+**Explanation:**
+
+- `total_subnets` starts at 1 and doubles each time one more bit is borrowed.
+- The loop stops when the capacity is at least the requested count, or when borrowing more bits would make the prefix longer than `/30`.
+- If the request cannot fit within the `/30` limit, the program prints an error and exits.
+- `new_prefix` is the original prefix plus the number of borrowed bits.
+
+For example, requesting 5 subnets borrows 3 bits: 2 bits provide only 4, while 3 bits provide 8 possible subnets. The program displays 5 of those 8.
+
+### **Step 9: Calculate the subnet mask and hosts per subnet**
+
+```
+make_mask(new_prefix, new_mask);
 
 long long total = power_of_2(32 - new_prefix);
 ```
 
 **Explanation:**
 
-- Adds 3 to the original prefix because 3 bits are borrowed.
-- Calculates the total number of addresses using the remaining host bits.
+- The new prefix determines the subnet mask.
+- `total` is the number of addresses in each equal-sized subnet.
 
-The number of usable hosts is:
+The number of usable hosts per subnet is:
 
 ```
 total - 2
 ```
 
-### **Step 8: Generate the 8 subnet combinations**
+### **Step 10: Generate only the requested subnet combinations**
 
 ```
-for (int s = 0; s < 8; s++) {
-    int sub_bits[3];
+for (int s = 0; s < required; s++) {
+    int sub_bits[borrowed_bits > 0 ? borrowed_bits : 1];
     int temp = s;
 
-    for (int k = 2; k >= 0; k--) {
+    for (int k = borrowed_bits - 1; k >= 0; k--) {
         sub_bits[k] = temp % 2;
         temp = temp / 2;
     }
@@ -227,22 +264,14 @@ for (int s = 0; s < 8; s++) {
 
 **Explanation:**
 
-- The loop runs 8 times, from 0 to 7.
-- Each number is converted into a 3-bit binary value.
-- These 3 bits represent the subnet ID.
+- The loop runs exactly `required` times, so extra possible subnets are not displayed.
+- Each subnet number `s` is converted to binary using the calculated number of borrowed bits.
+- The array size is based on `borrowed_bits`; it uses a size of 1 when no bits are borrowed, avoiding a zero-length array.
+- The array is a C99 variable-length array, so compile with a C compiler that supports VLAs.
 
-| Subnet | Decimal value | 3-bit subnet ID |
-| ------ | ------------- | --------------- |
-| 1      | 0             | 000             |
-| 2      | 1             | 001             |
-| 3      | 2             | 010             |
-| 4      | 3             | 011             |
-| 5      | 4             | 100             |
-| 6      | 5             | 101             |
-| 7      | 6             | 110             |
-| 8      | 7             | 111             |
+For a request of 5 subnets, 3 bits are borrowed and subnet IDs `000` through `100` are displayed. The remaining possible subnet IDs are not printed.
 
-### **Step 9: Calculate the first and last IP of each subnet**
+### **Step 11: Calculate the first and last IP of each subnet**
 
 ```
 for (int i = 0; i < 32; i++) {
@@ -264,7 +293,7 @@ for (int i = 0; i < 32; i++) {
 The program divides the 32 bits into three parts:
 
 1. Original network bits remain unchanged.
-2. The next 3 bits are filled using the subnet ID.
+2. The next `borrowed_bits` are filled using the subnet ID.
 3. Remaining host bits are set to 0 for the first address and 1 for the last address.
 
 Therefore:
@@ -272,7 +301,7 @@ Therefore:
 - `first[]` represents the subnet network address.
 - `last[]` represents the subnet broadcast address.
 
-### **Step 10: Calculate the usable IP range**
+### **Step 12: Calculate the usable IP range**
 
 ```
 usable_first[31] = 1;
@@ -284,7 +313,7 @@ usable_last[31] = 0;
 - Changes the last bit of the network address to 1 to get the first usable IP.
 - Changes the last bit of the broadcast address to 0 to get the last usable IP.
 
-### **Step 11: Display subnet details**
+### **Step 13: Display subnet details**
 
 ```
 printf("\nSubnet %d\n", s + 1);
@@ -314,45 +343,48 @@ printf("\n");
 
 ## **5. Worked Example**
 
-Let's take the following input:
+Let's request 5 subnets from the following network:
 
-**Given network**
+**Input**
 
-# **192.168.1.0/24**
+```text
+192.168.1.0/24
+5
+```
+
+The first line is the network in `IPv4/prefix` format. The second line is the required number of subnets.
 
 | Detail                     | Value           |
 | -------------------------- | --------------- |
 | Original prefix            | /24             |
 | Original host bits         | 8               |
 | Borrowed bits              | 3               |
-| Number of subnets          | 8               |
+| Requested subnets          | 5               |
+| Total possible subnets     | 8               |
 | New prefix                 | /27             |
 | Remaining host bits        | 5               |
 | Total addresses per subnet | 32              |
 | Usable hosts per subnet    | 30              |
 | New subnet mask            | 255.255.255.224 |
 
-### **Step 1: Calculate the new prefix**
+### **Step 1: Find the required borrowed bits**
 
-\\[ 24+3=27 \\]
+Two borrowed bits provide only 4 subnets. Three borrowed bits provide 8, enough for the request of 5.
 
-New prefix = `/27`
+```text
+2^2 = 4 < 5
+2^3 = 8 >= 5
+```
 
-### **Step 2: Calculate the number of subnets**
+Therefore, `borrowed_bits = 3`, and the program has 8 possible subnet IDs. It displays only the 5 requested subnets.
 
-\\[ 2^3=8 \\]
+### **Step 2: Calculate the new prefix and hosts**
 
-Therefore, 8 subnets are created.
-
-### **Step 3: Calculate hosts per subnet**
-
-\\[ 2^{32-27}-2 \\]
-
-\\[ =2^5-2=32-2 \\]
-
-\\[ \boxed{30\text{ usable hosts}} \\]
-
-### **Step 4: Calculate the subnet mask**
+```text
+New prefix = 24 + 3 = /27
+Addresses per subnet = 2^(32 - 27) = 32
+Usable hosts per subnet = 32 - 2 = 30
+```
 
 ```
 /27 = 11111111.11111111.11111111.11100000
@@ -360,7 +392,7 @@ Therefore, 8 subnets are created.
     = 255.255.255.224
 ```
 
-### **Step 5: Calculate the subnet ranges**
+### **Step 3: Calculate the requested subnet ranges**
 
 Each subnet contains 32 addresses, so the subnet network addresses increase by 32.
 
@@ -371,22 +403,26 @@ Each subnet contains 32 addresses, so the subnet network addresses increase by 3
 | 3      | 192.168.1.64    | 192.168.1.95      | 192.168.1.65 – 192.168.1.94   |
 | 4      | 192.168.1.96    | 192.168.1.127     | 192.168.1.97 – 192.168.1.126  |
 | 5      | 192.168.1.128   | 192.168.1.159     | 192.168.1.129 – 192.168.1.158 |
-| 6      | 192.168.1.160   | 192.168.1.191     | 192.168.1.161 – 192.168.1.190 |
-| 7      | 192.168.1.192   | 192.168.1.223     | 192.168.1.193 – 192.168.1.222 |
-| 8      | 192.168.1.224   | 192.168.1.255     | 192.168.1.225 – 192.168.1.254 |
 
-## **6. Expected Output (Exactly According to Your Code)**
+The other 3 possible subnets are not displayed because only 5 were requested.
+
+## **6. Example Output**
 
 **Input:**
 
 ```
 Enter network: 192.168.1.0/24
+Enter required number of subnets: 5
 ```
 
 **Output:**
 
 ```
-Original network: 192.168.1.0
+Borrowed bits      : 3
+New prefix         : /27
+Total possible subnets: 8
+
+Original network: 192.168.1.0/24
 New subnet mask : 255.255.255.224 (/27)
 Hosts per subnet: 30
 
@@ -419,24 +455,6 @@ Subnet 5
   Last IP      : 192.168.1.159
   Usable range : 192.168.1.129 - 192.168.1.158
   Subnet mask  : 255.255.255.224
-
-Subnet 6
-  1st IP       : 192.168.1.160
-  Last IP      : 192.168.1.191
-  Usable range : 192.168.1.161 - 192.168.1.190
-  Subnet mask  : 255.255.255.224
-
-Subnet 7
-  1st IP       : 192.168.1.192
-  Last IP      : 192.168.1.223
-  Usable range : 192.168.1.193 - 192.168.1.222
-  Subnet mask  : 255.255.255.224
-
-Subnet 8
-  1st IP       : 192.168.1.224
-  Last IP      : 192.168.1.255
-  Usable range : 192.168.1.225 - 192.168.1.254
-  Subnet mask  : 255.255.255.224
 ```
 
 ## **7. Important Functions**
@@ -461,11 +479,9 @@ Subnetting is the process of dividing a large network into smaller networks call
 
 Borrowing bits from the host portion helps create multiple smaller subnets.
 
-**3. How many subnets are created by borrowing 3 bits?**
+**3. How does the program choose how many bits to borrow?**
 
-\\[ 2^3=8 \\]
-
-Therefore, 8 subnets are created.
+It keeps doubling the possible subnet count until it is greater than or equal to the requested count. For example, 5 requested subnets require 3 borrowed bits, which provide 8 possible subnets.
 
 **4. What is the formula for the new prefix?**
 
@@ -495,11 +511,11 @@ It is used to calculate the network address from the IP address and subnet mask.
 
 The network address identifies the subnet and cannot normally be assigned to a host. A usable IP address can be assigned to a device.
 
-**11. What is the use of&#x20;**`sub_bits[]`**?**
+**11. What is the use of** `sub_bits[]`?
 
-It stores the 3 borrowed bits that identify each subnet.
+It stores the borrowed-bit pattern for the current subnet. Its size is based on the calculated borrowed-bit count.
 
-**12. What is the subnet mask of&#x20;**`/27`**?**
+**12. What is the subnet mask of `/27`?**
 
 `255.255.255.224`
 
@@ -507,29 +523,30 @@ It stores the 3 borrowed bits that identify each subnet.
 
 Remember these steps:
 
-1. Read the network address and prefix.
-2. Convert the IP address into 32-bit binary.
-3. Add 3 to the original prefix.
-4. Generate the original and new subnet masks.
-5. Perform AND operation to get the original network address.
-6. Generate 8 subnet IDs using 3 bits.
-7. Calculate the network and broadcast address of each subnet.
-8. Calculate the usable IP range.
-9. Display all 8 subnets.
+1. Read the network address and prefix, then enter the required subnet count.
+2. Validate the IPv4 octets, prefix, and requested count.
+3. Borrow the fewest bits needed to provide enough possible subnets.
+4. Reject a request if the new prefix would exceed `/30`.
+5. Calculate the new prefix, subnet mask, and usable hosts per subnet.
+6. Convert the IP address into 32-bit binary.
+7. Perform AND operation to get the original network address.
+8. Generate a dynamic subnet ID for each requested subnet.
+9. Calculate the network, broadcast, and usable host addresses.
+10. Display only the requested number of subnets.
 
 **One-line explanation to tell mam:**
 
-"Ma'am, this program performs subnetting by borrowing 3 bits from the host portion of the given network. It creates 8 subnets and displays the network address, broadcast address, usable IP range and subnet mask of each subnet."
+"Ma'am, this program asks for the number of required subnets, calculates how many bits to borrow, and displays the requested equal-sized subnets with their network address, broadcast address, usable IP range, and subnet mask."
 
 ## **10. Important Note About Your Code**
 
-Your program is specifically designed to create **8 subnets by borrowing exactly 3 bits**.
+The program rounds the subnet capacity up to the next power of 2, but displays only the count requested. For example, requesting 5 subnets provides a capacity of 8, but the output contains only 5 subnet entries.
 
-It assumes:
+The program validates that:
 
-- The given prefix is valid.
-- The IP address belongs to the given network.
-- The prefix is between `/0` and `/29`, so adding 3 does not exceed `/32`.
-- The input contains valid IPv4 octets.
+- The input contains four IPv4 octets, each from `0` to `255`.
+- The entered prefix is between `/0` and `/32`.
+- The required subnet count is greater than zero.
+- The calculated new prefix does not exceed `/30`.
 
-It does not validate these conditions, so use valid input during your practical. Also, the labels `1st IP` and `Last IP` in your output refer to the subnet's network address and broadcast address, respectively—not the first and last usable host addresses.
+Although `/31` and `/32` are valid IPv4 prefix lengths, this program rejects them because it needs at least two host bits to calculate usable host addresses by excluding the network and broadcast addresses. The `1st IP` and `Last IP` labels in the output refer to the subnet's network address and broadcast address, not the first and last usable host addresses.
